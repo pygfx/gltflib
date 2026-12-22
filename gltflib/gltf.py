@@ -506,8 +506,9 @@ class GLTF:
 
     def _load_glb(self, f: BinaryIO, json_encoding: str = None) -> None:
         self.resources = []
+        start = f.tell()
         bytelen = self._load_glb_header(f)
-        self._load_glb_chunks(f, json_encoding)
+        self._load_glb_chunks(f, start + bytelen, json_encoding)
         pos = f.tell()
         if pos != bytelen:
             warnings.warn(f'GLB file length specified in file header ({bytelen}) does not match number of bytes '
@@ -524,12 +525,12 @@ class GLTF:
         bytelen, = struct.unpack_from('<I', b, 8)
         return bytelen
 
-    def _load_glb_chunks(self, f: BinaryIO, json_encoding: str = None) -> None:
-        while self._load_glb_chunk(f, json_encoding):
+    def _load_glb_chunks(self, f: BinaryIO, bytelen: int, json_encoding: str = None) -> None:
+        while f.tell() < bytelen and self._load_glb_chunk(f, bytelen, json_encoding):
             pass
 
-    def _load_glb_chunk(self, f: BinaryIO, json_encoding: str = None) -> bool:
-        b = f.read(8)
+    def _load_glb_chunk(self, f: BinaryIO, bytelen: int, json_encoding: str = None) -> bool:
+        b = f.read(min(8, bytelen - f.tell()))
         if b == b'':
             return False
         if len(b) != 8:
@@ -538,22 +539,22 @@ class GLTF:
         chunk_length, = struct.unpack_from('<I', b, 0)
         chunk_type, = struct.unpack_from('<I', b, 4)
         if chunk_type == GLB_JSON_CHUNK_TYPE:
-            self._load_glb_json_chunk_body(f, chunk_length, json_encoding)
+            self._load_glb_json_chunk_body(f, chunk_length, bytelen, json_encoding)
         else:
-            self._load_glb_binary_chunk_body(f, chunk_type, chunk_length)
+            self._load_glb_binary_chunk_body(f, chunk_type, chunk_length, bytelen)
         return True
 
-    def _load_glb_json_chunk_body(self, f: BinaryIO, bytelen: int, json_encoding: str = None) -> None:
+    def _load_glb_json_chunk_body(self, f: BinaryIO, bytelen: int, limit: int, json_encoding: str = None) -> None:
         if bytelen == 0:
             raise RuntimeError('JSON chunk may not be empty')
-        b = f.read(bytelen)
+        b = f.read(min(bytelen, limit - f.tell()))
         if len(b) != bytelen:
             warnings.warn(f'Unexpected EOF when parsing JSON chunk body. The GLB file may be corrupt.', RuntimeWarning)
         model_json = GLTF._decode_bytes(b, json_encoding)
         self.model = GLTFModel.from_json(model_json)
 
-    def _load_glb_binary_chunk_body(self, f: BinaryIO, chunk_type: int, bytelen: int) -> None:
-        b = f.read(bytelen)
+    def _load_glb_binary_chunk_body(self, f: BinaryIO, chunk_type: int, bytelen: int, limit: int) -> None:
+        b = f.read(min(bytelen, limit - f.tell()))
         if len(b) != bytelen:
             warnings.warn(f'Unexpected EOF when parsing binary chunk body. The GLB file may be corrupt.',
                           RuntimeWarning)

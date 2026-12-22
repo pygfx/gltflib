@@ -1,12 +1,13 @@
 import os
 import json
 import base64
+import struct
 from os import path
 from unittest import TestCase
 from ..util import sample, custom_sample, setup_temp_dir, SAMPLES_DIR, TEMP_DIR
 from gltflib import (
     GLTF, GLTFModel, Accessor, Asset, FileResource, ExternalResource, Buffer, BufferView, Image, GLBResource,
-    Base64Resource, GLB_BINARY_CHUNK_TYPE, Sparse, SparseIndices, SparseValues)
+    Base64Resource, GLB_BINARY_CHUNK_TYPE, GLB_JSON_CHUNK_TYPE, Sparse, SparseIndices, SparseValues)
 
 
 class TestGLTF(TestCase):
@@ -2326,6 +2327,19 @@ class TestGLTF(TestCase):
         resource = glb.resources[0]
         self.assertIsInstance(resource, GLBResource)
         self.assertEqual(b'', resource.data)
+
+    def test_load_glb_ignores_bytes_after_declared_length(self):
+        json_chunk = b'{"asset":{"version":"2.0"}}  '
+        bytelen = GLTF.GLB_HEADER_BYTELENGTH + 8 + len(json_chunk)
+        data = struct.pack('<4sII', b'glTF', 2, bytelen)
+        data += struct.pack('<II', len(json_chunk), GLB_JSON_CHUNK_TYPE) + json_chunk + b'\x00'
+        filename = path.join(TEMP_DIR, 'extra_data.glb')
+        with open(filename, 'wb') as f:
+            f.write(data)
+
+        glb = GLTF.load(filename)
+
+        self.assertEqual(GLTFModel(asset=Asset(version='2.0')), glb.model)
 
     def test_load_glb_unexpected_eof_in_json_chunk_emits_warning(self):
         """
